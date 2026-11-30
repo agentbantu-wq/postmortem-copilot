@@ -87,6 +87,40 @@ sample timeline):
 pmc import slack examples/sample-slack-export.json -o timeline.json
 ```
 
+## Importing from PagerDuty
+
+If your team pages through PagerDuty, the incident's own log is the
+timeline. Export it from the PagerDuty REST API — `GET
+/incidents/{id}/log_entries` — and hand the JSON to `pmc import`:
+
+```bash
+# https://api.pagerduty.com/incidents/Q1A2B3C4D5E6F7/log_entries
+#   -H "Authorization: Token token=$PAGERDUTY_TOKEN" \
+#   -H "Accept: application/vnd.pagerduty+json;version=2" > pd-incident.json
+pmc import pagerduty pd-incident.json -o timeline.json
+pmc generate timeline.json --service checkout-api --severity SEV-2
+```
+
+- Each log entry becomes one event, sorted chronologically. The entry's
+  own `summary` is kept verbatim ("Incident acknowledged by Shiva S");
+  annotation and status-update notes are used when there is no summary.
+- The agent becomes the source: `pagerduty:Shiva S`. Entries with no
+  agent are attributed to `pagerduty:system`.
+- Paging noise is skipped: `notify_log_entry` entries (one per SMS / phone
+  / email / push attempt) are dropped, and the import reports how many
+  entries it skipped.
+- If you also include the incident object (`GET /incidents/{id}`) under an
+  `"incident"` key, one header event is added — "Incident #142 triggered:
+  CheckoutLatencyHigh … (service: checkout-api, urgency: high)" — and the
+  trigger log entry at the same second is deduplicated against it.
+
+Try it with the bundled example (the same fictional incident as the
+sample timeline):
+
+```bash
+pmc import pagerduty examples/sample-pagerduty-export.json -o timeline.json
+```
+
 ## How it works
 
 1. **Parse & validate** the timeline (`timeline.py`)
@@ -109,7 +143,8 @@ python -m pytest
 ## Roadmap
 
 - [x] Import timelines directly from Slack exports (`pmc import slack`)
-- [ ] Import timelines directly from PagerDuty / incident.io exports
+- [x] Import timelines directly from PagerDuty exports (`pmc import pagerduty`)
+- [ ] Import timelines directly from incident.io exports
 - [ ] `--format confluence|notion` output targets
 - [ ] Action-item tracking (open GitHub/Jira issues from the table)
 - [ ] Eval harness scoring draft quality against real postmortems
