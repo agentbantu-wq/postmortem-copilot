@@ -8,7 +8,11 @@ import sys
 
 from . import __version__
 from .generator import DEFAULT_MODEL, generate
-from .importers import load_pagerduty_export, load_slack_export
+from .importers import (
+    load_incidentio_export,
+    load_pagerduty_export,
+    load_slack_export,
+)
 from .timeline import load_timeline
 
 SAMPLE_TIMELINE = {
@@ -106,6 +110,12 @@ def cmd_import(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             print(f"Error reading PagerDuty export: {exc}", file=sys.stderr)
             return 1
+    elif args.format == "incidentio":
+        try:
+            events, skipped = load_incidentio_export(args.export)
+        except (OSError, ValueError) as exc:
+            print(f"Error reading incident.io export: {exc}", file=sys.stderr)
+            return 1
     else:  # argparse choices= guard; unreachable in practice
         print(f"Unknown import format: {args.format}", file=sys.stderr)
         return 1
@@ -124,7 +134,9 @@ def cmd_import(args: argparse.Namespace) -> int:
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             f.write(text + "\n")
-        unit = "message" if args.format == "slack" else "log entry"
+        unit = {"slack": "message", "pagerduty": "log entry"}.get(
+            args.format, "timeline item"
+        )
         print(
             f"Wrote {len(events)} events to {args.out} "
             f"({skipped} {unit}(s) skipped)"
@@ -170,7 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
         "import", help="Convert a chat export into a timeline JSON file."
     )
     p_imp.add_argument(
-        "format", choices=["slack", "pagerduty"], help="Export format to import."
+        "format",
+        choices=["slack", "pagerduty", "incidentio"],
+        help="Export format to import.",
     )
     p_imp.add_argument("export", help="Path to the export JSON file.")
     p_imp.add_argument(
