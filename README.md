@@ -121,6 +121,42 @@ sample timeline):
 pmc import pagerduty examples/sample-pagerduty-export.json -o timeline.json
 ```
 
+## Importing from incident.io
+
+If your team runs incidents in incident.io, its curated timeline is the
+narrative of the incident. Export it from the incident.io API — `GET
+/v2/incident_timeline_items?incident_id=...` — and hand the JSON to
+`pmc import`:
+
+```bash
+# https://api.incident.io/v2/incident_timeline_items?incident_id=01J8X1A2B3C4D5E6F7G8H9J0K
+#   -H "Authorization: Bearer <redacted>" > io-incident.json
+pmc import incidentio io-incident.json -o timeline.json
+pmc generate timeline.json --service checkout-api --severity SEV-2
+```
+
+- Each timeline item becomes one event, sorted chronologically by the
+  item's `timestamp` — when the thing happened, not `created_at` (when
+  it was added to the timeline). The `title` is kept verbatim, with the
+  markdown `description` appended when present.
+- The creator becomes the source: `incidentio:Shiva S` for a user,
+  `incidentio:CI pipeline` for an API key, a workflow name, or an alert
+  title. Items with no creator are attributed to `incidentio:system`.
+- If you also include the incident object (`GET /v2/incidents/{id}`)
+  under an `"incident"` key, one header event is added — "Incident
+  INC-142 declared: CheckoutLatencyHigh … (severity: SEV-2, status:
+  Investigating)" — and a declaration timeline item at the same second
+  is deduplicated against it. Items with an empty title or an
+  unparseable timestamp are skipped, and the import reports how many it
+  dropped.
+
+Try it with the bundled example (the same fictional incident as the
+sample timeline):
+
+```bash
+pmc import incidentio examples/sample-incidentio-export.json -o timeline.json
+```
+
 ## How it works
 
 1. **Parse & validate** the timeline (`timeline.py`)
@@ -144,7 +180,7 @@ python -m pytest
 
 - [x] Import timelines directly from Slack exports (`pmc import slack`)
 - [x] Import timelines directly from PagerDuty exports (`pmc import pagerduty`)
-- [ ] Import timelines directly from incident.io exports
+- [x] Import timelines directly from incident.io exports (`pmc import incidentio`)
 - [ ] `--format confluence|notion` output targets
 - [ ] Action-item tracking (open GitHub/Jira issues from the table)
 - [ ] Eval harness scoring draft quality against real postmortems
