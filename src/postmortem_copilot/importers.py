@@ -10,6 +10,16 @@ Supported formats (more to come):
   key), optionally combined with the incident object itself under
   ``"incident"`` (``GET /incidents/{id}``), or a bare JSON array of
   log-entry objects.
+- ``incidentio`` — an incident.io incident export: the JSON returned by
+  ``GET /v2/incident_timeline_items`` (an object with an
+  ``"incident_timeline_items"`` key), optionally combined with the
+  incident object itself under ``"incident"`` (``GET /v2/incidents/{id}``),
+  or a bare JSON array of timeline-item objects. Field shapes are the
+  ones in incident.io's public OpenAPI spec (``IncidentTimelineItemV2``):
+  each item has a ``timestamp`` (when the thing happened — the ordering
+  key, not ``created_at``), a ``title``, an optional markdown
+  ``description``, and a ``creator`` (one of ``user`` / ``api_key`` /
+  ``workflow`` / ``alert``).
 
 Slack messages are noisy by nature, so the importer is deliberately
 lenient: it keeps every message with usable text, skips channel
@@ -330,6 +340,174 @@ def load_pagerduty_export(path: str) -> tuple[list[Event], int]:
         raise ValueError(
             "No usable log entries in PagerDuty export "
             f"({len(data)} entries read, {skipped} skipped)."
+        )
+
+    events.sort(key=lambda e: e.sort_key())
+    return events, skipped
+
+
+# ---------------------------------------------------------------------------
+# incident.io
+# ---------------------------------------------------------------------------
+
+# A timeline item whose title is exactly this, at the same second as the
+# incident header, is the header restated — the curated timeline's
+# declaration entry. It is deduplicated against the header, mirroring the
+# PagerDuty trigger-entry dedup above.
+DECLARED_TITLES = frozenset({"incident declared"})
+
+
+def _creator_name(item: dict) -> str:
+    """Best human-readable name for a timeline item's creator.
+
+    incident.io's ``ActorV2`` carries exactly one of ``user`` (``name``),
+    ``api_key`` (``name``), ``workflow`` (``name``) or ``alert`` (``title``).
+    """
+    creator = item.get("creator")
+    if not isinstance(creator, dict):
+        return "system"
+    user = creator.get("user")
+    if isinstance(user, dict) and user.get("name"):
+        return str(user["name"])
+    for key in ("api_key", "workflow"):
+        actor = creator.get(key)
+        if isinstance(actor, dict) and actor.get("name"):
+            return str(actor["name"])
+    alert = creator.get("alert")
+    if isinstance(alert, dict) and alert.get("title"):
+        return str(alert["title"])
+    return "system"
+
+
+def _item_message(item: dict) -> str:
+    """Best human-readable text for a timeline item.
+
+    The ``title`` is always kept verbatim; the markdown ``description``,
+    when present, is appended verbatim after it — nothing is reworded,
+    so the timeline stays a faithful record of what was written.
+    """
+    title = str(item.get("title") or "").strip()
+    if not title:
+        return ""
+    description = str(item.get("description") or "").strip()
+    if description:
+        return f"{title} — {description}"
+    return title
+
+
+def _incidentio_header_event(incident: dict) -> Event | None:
+    """One header event from the incident object, or ``None`` if unusable.
+
+    Uses the ``GET /v2/incidents/{id}`` shape: ``reference`` (``"INC-123"``),
+    ``name``, ``created_at``, ``severity`` (``{"name": ...}``) and
+    ``incident_status`` (``{"name": ..., "category": ...}``).
+    """
+    created_at = incident.get("created_at")
+    name = str(incident.get("name") or "").strip()
+    if not created_at or not name:
+        return None
+    try:
+        timestamp = _iso_to_utc(created_at)
+    except ValueError:
+        return None
+    reference = str(incident.get("reference") or "").strip()
+    severity = incident.get("severity")
+    severity_name = ""
+    if isinstance(severity, dict) and severity.get("name"):
+        severity_name = str(severity["name"])
+    status = incident.get("incident_status")
+    status_name = ""
+    if isinstance(status, dict) and status.get("name"):
+        status_name = str(status["name"])
+    if reference:
+        headline = f"Incident {reference} declared: {name}"
+    else:
+        headline = f"Incident declared: {name}"
+    details = []
+    if severity_name:
+        details.append(f"severity: {severity_name}")
+    if status_name:
+        details.append(f"status: {status_name}")
+    if details:
+        headline = f"{headline} ({', '.join(details)})"
+    return Event(
+        timestamp=timestamp,
+        source="incidentio:incident",
+        message=headline,
+    )
+
+
+def load_incidentio_export(path: str) -> tuple[list[Event], int]:
+    """Load an incident.io incident export into timeline events.
+
+    Accepts the JSON from ``GET /v2/incident_timeline_items`` (an object
+    with an ``"incident_timeline_items"`` key), that object combined with
+    the incident object under ``"incident"``, or a bare JSON array of
+    timeline-item objects.
+
+    Returns ``(events, skipped)`` where ``events`` are chronologically
+    sorted :class:`~postmortem_copilot.timeline.Event` objects and
+    ``skipped`` counts the items dropped (empty title, unparseable
+    timestamp, or the declaration item deduplicated against the header).
+
+    Raises ``ValueError`` if the file is not an incident.io export at all,
+    or if no usable items remain after filtering.
+    """
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+
+    incident = None
+    if isinstance(data, dict):
+        incident = data.get("incident")
+        data = data.get("incident_timeline_items", data)
+
+    if not isinstance(data, list):
+        raise ValueError(
+            "incident.io export must be a JSON array of timeline items "
+            "(or an object with an 'incident_timeline_items' key)."
+        )
+
+    events: list[Event] = []
+    skipped = 0
+    header = _incidentio_header_event(incident) if isinstance(incident, dict) else None
+    for item in data:
+        if not isinstance(item, dict):
+            skipped += 1
+            continue
+        message = _item_message(item)
+        if not message:
+            skipped += 1
+            continue
+        try:
+            timestamp = _iso_to_utc(item.get("timestamp"))
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        # The incident header already says the incident was declared at
+        # this instant; a declaration timeline item at the same second
+        # would duplicate it.
+        if (
+            header is not None
+            and str(item.get("title") or "").strip().lower() in DECLARED_TITLES
+            and timestamp == header.timestamp
+        ):
+            skipped += 1
+            continue
+        events.append(
+            Event(
+                timestamp=timestamp,
+                source=f"incidentio:{_creator_name(item)}",
+                message=message,
+            )
+        )
+
+    if header is not None:
+        events.append(header)
+
+    if not events:
+        raise ValueError(
+            "No usable timeline items in incident.io export "
+            f"({len(data)} items read, {skipped} skipped)."
         )
 
     events.sort(key=lambda e: e.sort_key())
