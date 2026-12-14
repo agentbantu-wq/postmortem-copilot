@@ -157,6 +157,35 @@ sample timeline):
 pmc import incidentio examples/sample-incidentio-export.json -o timeline.json
 ```
 
+## Evaluating a draft
+
+`pmc eval` is a deterministic pre-check you run before a human reviews a
+draft — no model call, no network:
+
+```bash
+pmc eval postmortem.md --timeline timeline.json
+pmc eval postmortem.md --timeline timeline.json --format json --min-score 80
+```
+
+It scores six mechanical checks (0–100): the eight required sections,
+numeric grounding (unit-bearing numbers like `27 min` or `98%` that appear
+nowhere in the source timeline are flagged for the reviewer — a proxy for
+hallucination, not proof of it), `(inferred)`/`(unknown)` marking and an
+Impact section that admits what is not known, blameless language,
+action-item quality (specific, role-owned, P0/P1/P2, Prevent/Detect/
+Mitigate — "improve monitoring" fails), and timeline coverage. With
+`--reference real-postmortem.md` it also reports a comparison against a
+reference postmortem (sections, length, action-item count), reported
+rather than scored. What it cannot measure — time saved, reviewer
+correction rate, true hallucination rate, whether action items get done —
+still needs a human reviewer; the harness exists so that reviewer starts
+from a draft whose mechanical failures are already listed. Try it on the
+bundled synthetic example:
+
+```bash
+pmc eval examples/sample-postmortem.md --timeline examples/sample-timeline.json
+```
+
 ## How it works
 
 1. **Parse & validate** the timeline (`timeline.py`)
@@ -183,7 +212,7 @@ python -m pytest
 - [x] Import timelines directly from incident.io exports (`pmc import incidentio`)
 - [ ] `--format confluence|notion` output targets
 - [ ] Action-item tracking (open GitHub/Jira issues from the table)
-- [ ] Eval harness scoring draft quality against real postmortems
+- [x] Eval harness scoring draft quality against the source timeline (`pmc eval`, with `--reference` comparison against a real postmortem)
 
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
