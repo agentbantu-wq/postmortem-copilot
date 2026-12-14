@@ -7,6 +7,7 @@ import json
 import sys
 
 from . import __version__
+from .evaluator import evaluate
 from .generator import DEFAULT_MODEL, generate
 from .importers import (
     load_incidentio_export,
@@ -146,6 +147,30 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    """Score a postmortem draft against its source timeline."""
+    try:
+        with open(args.draft, encoding="utf-8") as f:
+            markdown = f.read()
+        events = load_timeline(args.timeline) if args.timeline else None
+        reference = None
+        if args.reference:
+            with open(args.reference, encoding="utf-8") as f:
+                reference = f.read()
+    except (OSError, ValueError) as exc:
+        print(f"Error reading eval input: {exc}", file=sys.stderr)
+        return 1
+
+    report = evaluate(markdown, events=events, reference_markdown=reference)
+    if args.format == "json":
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(report.to_text())
+    if args.min_score is not None and report.score < args.min_score:
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pmc",
@@ -192,6 +217,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write timeline JSON to file (default: print to stdout).",
     )
     p_imp.set_defaults(func=cmd_import)
+
+    p_eval = sub.add_parser(
+        "eval", help="Score a postmortem draft against its timeline."
+    )
+    p_eval.add_argument("draft", help="Path to the postmortem Markdown draft.")
+    p_eval.add_argument(
+        "--timeline", default=None,
+        help="Source timeline JSON; enables grounding/coverage checks.",
+    )
+    p_eval.add_argument(
+        "--reference", default=None,
+        help="Reference postmortem Markdown to compare against (reported, not scored).",
+    )
+    p_eval.add_argument(
+        "--format", choices=["text", "json"], default="text",
+        help="Output format (default: text).",
+    )
+    p_eval.add_argument(
+        "--min-score", type=int, default=None,
+        help="Exit 1 if the score is below this threshold.",
+    )
+    p_eval.set_defaults(func=cmd_eval)
     return parser
 
 
