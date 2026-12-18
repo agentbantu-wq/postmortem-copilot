@@ -1,5 +1,5 @@
-# Rename to CITATION.cff and commit at the repo root of postmortem-copilot
 cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
 title: postmortem-copilot
 version: 1.0.0
 date-released: 2026-10-14
