@@ -186,6 +186,24 @@ bundled synthetic example:
 pmc eval examples/sample-postmortem.md --timeline examples/sample-timeline.json
 ```
 
+## Publishing to Confluence or Notion
+
+Most teams keep postmortems in Confluence or Notion, not in a repo.
+Convert a draft deterministically — no model call, no network:
+
+```bash
+pmc convert postmortem.md --format confluence -o postmortem.confluence.txt
+pmc convert postmortem.md --format notion -o postmortem.notion.md
+# or generate straight into the target format:
+pmc generate timeline.json --format confluence -o postmortem.confluence.txt
+```
+
+Confluence output is wiki markup (paste via Insert → Markup): headings,
+tables (including the action-item table), lists, links, and inline code are
+converted; anything unrecognised passes through as plain text rather than
+being dropped. Notion imports Markdown natively, so that target only strips
+HTML comments and clamps h4–h6 to h3 (Notion has three heading levels).
+
 ## How it works
 
 1. **Parse & validate** the timeline (`timeline.py`)
@@ -210,7 +228,7 @@ python -m pytest
 - [x] Import timelines directly from Slack exports (`pmc import slack`)
 - [x] Import timelines directly from PagerDuty exports (`pmc import pagerduty`)
 - [x] Import timelines directly from incident.io exports (`pmc import incidentio`)
-- [ ] `--format confluence|notion` output targets
+- [x] `--format confluence|notion` output targets (`pmc generate --format ...`, `pmc convert draft.md --format ...`)
 - [ ] Action-item tracking (open GitHub/Jira issues from the table)
 - [x] Eval harness scoring draft quality against the source timeline (`pmc eval`, with `--reference` comparison against a real postmortem)
 
