@@ -8,6 +8,7 @@ import sys
 
 from . import __version__
 from .evaluator import evaluate
+from .formatters import convert
 from .generator import DEFAULT_MODEL, generate
 from .importers import (
     load_incidentio_export,
@@ -88,6 +89,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    markdown = convert(markdown, args.format)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             f.write(markdown)
@@ -171,6 +173,24 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_convert(args: argparse.Namespace) -> int:
+    """Convert an existing Markdown draft to Confluence / Notion format."""
+    try:
+        with open(args.draft, encoding="utf-8") as f:
+            markdown = f.read()
+    except OSError as exc:
+        print(f"Error reading draft: {exc}", file=sys.stderr)
+        return 1
+    text = convert(markdown, args.format)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"Wrote {args.format} draft to {args.out}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pmc",
@@ -200,7 +220,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument(
         "--model", default=DEFAULT_MODEL, help=f"Model name (default: {DEFAULT_MODEL})."
     )
-    p_gen.add_argument("-o", "--out", default=None, help="Write Markdown to file instead of stdout.")
+    p_gen.add_argument(
+        "--format", choices=["markdown", "confluence", "notion"],
+        default="markdown",
+        help="Output format (default: markdown).",
+    )
+    p_gen.add_argument("-o", "--out", default=None, help="Write output to file instead of stdout.")
     p_gen.set_defaults(func=cmd_generate)
 
     p_imp = sub.add_parser(
@@ -239,6 +264,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit 1 if the score is below this threshold.",
     )
     p_eval.set_defaults(func=cmd_eval)
+
+    p_conv = sub.add_parser(
+        "convert", help="Convert a Markdown draft to Confluence / Notion format."
+    )
+    p_conv.add_argument("draft", help="Path to the postmortem Markdown draft.")
+    p_conv.add_argument(
+        "--format", choices=["confluence", "notion"], required=True,
+        help="Target format.",
+    )
+    p_conv.add_argument(
+        "-o", "--out", default=None,
+        help="Write converted draft to file (default: print to stdout).",
+    )
+    p_conv.set_defaults(func=cmd_convert)
     return parser
 
 
